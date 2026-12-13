@@ -165,7 +165,7 @@ with st.sidebar:
                 st.success("Scan Complete!")
                 if res.stdout.strip():
                     st.code(res.stdout.strip())
-                st.rerun()
+                st.button("🔄 Refresh Leads View", on_click=st.rerun)
             else:
                 st.error("Scan failed:")
                 st.code((res.stderr or res.stdout or "Unknown error").strip())
