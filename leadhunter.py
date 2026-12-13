@@ -39,8 +39,27 @@ def init_db():
     con = sqlite3.connect(DB_PATH)
     con.execute(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(leads)").fetchall()}
-    if "place_id" not in cols:
-        con.execute("ALTER TABLE leads ADD COLUMN place_id TEXT")
+    missing_cols = {
+        "place_id": "TEXT",
+        "email": "TEXT",
+        "website": "TEXT",
+        "address": "TEXT",
+        "rating": "REAL",
+        "reviews": "INTEGER",
+        "website_status": "TEXT DEFAULT 'unknown'",
+        "score": "INTEGER DEFAULT 0",
+        "category": "TEXT DEFAULT 'Low'",
+        "email_sent": "INTEGER DEFAULT 0",
+        "followup_count": "INTEGER DEFAULT 0",
+        "status": "TEXT DEFAULT 'new'",
+        "demo_url": "TEXT",
+        "notes": "TEXT",
+        "created_at": "TEXT",
+        "updated_at": "TEXT",
+    }
+    for col_name, col_type in missing_cols.items():
+        if col_name not in cols:
+            con.execute(f"ALTER TABLE leads ADD COLUMN {col_name} {col_type}")
     con.commit()
     return con
 
