@@ -1,9 +1,11 @@
-
 """LeadHunter AI - core pipeline: discover, verify, score, store."""
-import os, re, sqlite3, argparse, time
+import argparse
+import os
+import sqlite3
+import time
 from datetime import datetime
-from dotenv import load_dotenv
 import requests
+from dotenv import load_dotenv
 
 load_dotenv()
 SERPAPI_KEY = os.getenv("SERPAPI_KEY", "")
@@ -13,22 +15,32 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS leads(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     place_id TEXT UNIQUE,
-    name TEXT, phone TEXT, email TEXT, website TEXT,
-    address TEXT, rating REAL, reviews INTEGER,
+    name TEXT,
+    phone TEXT,
+    email TEXT,
+    website TEXT,
+    address TEXT,
+    rating REAL,
+    reviews INTEGER,
     website_status TEXT DEFAULT 'unknown',
     score INTEGER DEFAULT 0,
     category TEXT DEFAULT 'Low',
     email_sent INTEGER DEFAULT 0,
     followup_count INTEGER DEFAULT 0,
     status TEXT DEFAULT 'new',
-    demo_url TEXT, notes TEXT,
-    created_at TEXT, updated_at TEXT
+    demo_url TEXT,
+    notes TEXT,
+    created_at TEXT,
+    updated_at TEXT
 )"""
 
 
 def init_db():
     con = sqlite3.connect(DB_PATH)
     con.execute(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(leads)").fetchall()}
+    if "place_id" not in cols:
+        con.execute("ALTER TABLE leads ADD COLUMN place_id TEXT")
     con.commit()
     return con
 
@@ -56,8 +68,11 @@ def check_website(url):
         return "none"
     url = url if url.startswith("http") else "https://" + url
     try:
-        r = requests.get(url, timeout=8,
-                         headers={"User-Agent": "Mozilla/5.0 (LeadHunter)"})
+        r = requests.get(
+            url,
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0 (LeadHunter)"},
+        )
         return "ok" if r.status_code < 400 else "broken"
     except Exception:
         return "broken"
@@ -66,9 +81,9 @@ def check_website(url):
 def score_lead(website_status, has_phone, has_email, rating, reviews):
     s = 0
     if website_status == "none":
-        s += 40          # সবচেয়ে গরম লিড: সাইটই নেই
+        s += 40  # সবচেয়ে গরম লিড: সাইটই নেই
     elif website_status == "broken":
-        s += 50          # ভাঙা সাইট: জরুরি প্রয়োজন
+        s += 50  # ভাঙা সাইট: জরুরি প্রয়োজন
     if has_phone:
         s += 10
     if has_email:
@@ -103,29 +118,61 @@ def upsert_lead(con, raw):
     if not b["place_id"] or not b["name"]:
         return None
     b["website_status"] = check_website(b["website"])
-    b["score"] = score_lead(b["website_status"], bool(b["phone"]),
-                            bool(b["email"]), b["rating"], b["reviews"])
+    b["score"] = score_lead(
+        b["website_status"],
+        bool(b["phone"]),
+        bool(b["email"]),
+        b["rating"],
+        b["reviews"],
+    )
     b["category"] = categorize(b["score"])
     if b["website_status"] == "ok" and b["category"] == "Hot":
         b["category"] = "Warm"  # ভালো সাইট আছে = কম তাড়া, Warm-এর বেশি না
     now = datetime.now().isoformat(timespec="seconds")
 
-    exists = con.execute("SELECT id FROM leads WHERE place_id=?",
-                         (b["place_id"],)).fetchone()
+    exists = con.execute(
+        "SELECT id FROM leads WHERE place_id=?",
+        (b["place_id"],),
+    ).fetchone()
     if exists:
-        con.execute("""UPDATE leads SET phone=?, email=?, website=?, website_status=?,
-                       rating=?, reviews=?, score=?, category=?, updated_at=?
-                       WHERE place_id=?""",
-                    (b["phone"], b["email"], b["website"], b["website_status"],
-                     b["rating"], b["reviews"], b["score"], b["category"],
-                     now, b["place_id"]))
+        con.execute(
+            """UPDATE leads SET phone=?, email=?, website=?, website_status=?,
+               rating=?, reviews=?, score=?, category=?, updated_at=?
+               WHERE place_id=?""",
+            (
+                b["phone"],
+                b["email"],
+                b["website"],
+                b["website_status"],
+                b["rating"],
+                b["reviews"],
+                b["score"],
+                b["category"],
+                now,
+                b["place_id"],
+            ),
+        )
         return None  # আগের লিড — আপডেট হলো
-    con.execute("""INSERT INTO leads(place_id,name,phone,email,website,address,
-                       rating,reviews,website_status,score,category,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (b["place_id"], b["name"], b["phone"], b["email"], b["website"],
-                 b["address"], b["rating"], b["reviews"], b["website_status"],
-                 b["score"], b["category"], now, now))
+    con.execute(
+        """INSERT INTO leads(place_id,name,phone,email,website,address,
+           rating,reviews,website_status,score,category,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            b["place_id"],
+            b["name"],
+            b["phone"],
+            b["email"],
+            b["website"],
+            b["address"],
+            b["rating"],
+            b["reviews"],
+            b["website_status"],
+            b["score"],
+            b["category"],
+            now,
+            now,
+        ),
+    )
     return b
 
 
@@ -141,11 +188,15 @@ def run(city, category, limit, sleep=1.0):
             updated += 1
         time.sleep(sleep)  # সার্ভার/ওয়েবসাইট চেকে বিরতি
     con.commit()
-    print(f"নতুন লিড: {len(new)} | আপডেট: {updated} | মোট স্কোর≥60: "
-          f"{sum(1 for x in new if x['score']>=60)}")
+    print(
+        f"নতুন লিড: {len(new)} | আপডেট: {updated} | মোট স্কোর≥60: "
+        f"{sum(1 for x in new if x['score']>=60)}"
+    )
     for x in sorted(new, key=lambda z: -z["score"]):
-        print(f"  [{x['category']:>4}] {x['score']:>3}pt  {x['name']}  "
-              f"({x['website_status']}, {x['reviews'] or 0} reviews)")
+        print(
+            f"  [{x['category']:>4}] {x['score']:>3}pt  {x['name']}  "
+            f"({x['website_status']}, {x['reviews'] or 0} reviews)"
+        )
     return new
 
 
