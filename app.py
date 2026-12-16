@@ -157,11 +157,10 @@ def detect_language_from_context(city_text: str, address_text: str) -> str:
 
 
 def get_category_profile(row: dict, fallback_cat: str) -> dict:
-    raw_cat = f"{row.get('search_category') or ''} {row.get('category') or ''} {fallback_cat or ''}".lower()
+    raw_cat = f"{row.get('name') or ''} {row.get('search_category') or ''} {row.get('category') or ''} {fallback_cat or ''}".lower()
 
     if any(k in raw_cat for k in ["clinic", "dental", "hospital", "doctor", "health", "aesthetic", "medical", "skin", "physiotherapy"]):
         return {
-            "kind": "clinic",
             "audience_bn": "রোগীরা",
             "audience_en": "patients",
             "audience_hi": "patients",
@@ -187,7 +186,6 @@ def get_category_profile(row: dict, fallback_cat: str) -> dict:
 
     if any(k in raw_cat for k in ["gym", "fitness", "yoga", "workout", "trainer"]):
         return {
-            "kind": "gym",
             "audience_bn": "সদস্য ও আগ্রহীরা",
             "audience_en": "visitors",
             "audience_hi": "visitors",
@@ -213,7 +211,6 @@ def get_category_profile(row: dict, fallback_cat: str) -> dict:
 
     if any(k in raw_cat for k in ["cafe", "restaurant", "food", "coffee", "bakery", "hotel", "dining"]):
         return {
-            "kind": "food",
             "audience_bn": "কাস্টমাররা",
             "audience_en": "customers",
             "audience_hi": "customers",
@@ -238,7 +235,6 @@ def get_category_profile(row: dict, fallback_cat: str) -> dict:
         }
 
     return {
-        "kind": "general",
         "audience_bn": "কাস্টমাররা",
         "audience_en": "customers",
         "audience_hi": "customers",
@@ -277,12 +273,9 @@ def build_grounded_pitch_message(row: dict, sender_name: str, lang: str, fallbac
         if w_stat == "broken":
             review_line = "Aapki achhi ratings/reviews dekh kar achha laga." if has_good_reviews else "Google Maps par aapki listing dekhi."
             obs_line = "Maine dekha ki aapki website abhi sahi se open nahi ho rahi hai."
-        elif w_stat == "none":
+        else:
             review_line = "Aapki achhi ratings/reviews dekh kar achha laga." if has_good_reviews else "Google Maps par aapki listing dekhi."
             obs_line = "Maine dekha ki abhi koi website linked nahi hai."
-        else:
-            review_line = "Google Maps par aapki listing dekhi."
-            obs_line = "Ek saaf 1-Page Website se inquiry aur aasan ho sakti hai."
 
         bullets_text = "\n".join(prof["bullets_hi"])
         return (
@@ -302,12 +295,9 @@ def build_grounded_pitch_message(row: dict, sender_name: str, lang: str, fallbac
         if w_stat == "broken":
             review_line = "Good to see your positive reviews on Google Maps." if has_good_reviews else "I came across your Google Maps profile."
             obs_line = "I noticed your website is currently not loading properly."
-        elif w_stat == "none":
+        else:
             review_line = "Good to see your positive reviews on Google Maps." if has_good_reviews else "I came across your Google Maps profile."
             obs_line = "I noticed there is no website linked yet."
-        else:
-            review_line = "I came across your Google Maps profile."
-            obs_line = "A clean 1-Page Website can make inquiries even smoother."
 
         bullets_text = "\n".join(prof["bullets_en"])
         return (
@@ -327,12 +317,9 @@ def build_grounded_pitch_message(row: dict, sender_name: str, lang: str, fallbac
     if w_stat == "broken":
         review_line = "Google Maps-e bhalo review dekhe bhalo laglo." if has_good_reviews else "Google Maps-e apnader profile-ti dekhlam."
         obs_line = "Ami lokkho korlam, apnader website-ti thikmoto open hocche na."
-    elif w_stat == "none":
+    else:
         review_line = "Google Maps-e bhalo review dekhe bhalo laglo." if has_good_reviews else "Google Maps-e apnader profile-ti dekhlam."
         obs_line = "Ami lokkho korlam, apnader nijoswo website khuje pelam na."
-    else:
-        review_line = "Google Maps-e apnader profile-ti dekhlam."
-        obs_line = "Ekta porishkar 1-Page Website thakle inquiry aro sohoj hote pare."
 
     bullets_text = "\n".join(prof["bullets_bn"])
     return (
@@ -391,27 +378,36 @@ with st.sidebar:
 all_rows = con.execute("SELECT * FROM leads ORDER BY score DESC, reviews DESC, id DESC").fetchall()
 df_all = pd.DataFrame([dict(r) for r in all_rows]) if all_rows else pd.DataFrame()
 
+# যাদের ওয়েবসাইট নেই বা broken কেবল তারাই Hot
+if not df_all.empty:
+    is_no_good_site = df_all["website_status"].fillna("none").isin(["none", "broken"])
+    df_hot_only = df_all[(df_all["category"] == "Hot") & is_no_good_site].copy()
+else:
+    df_hot_only = pd.DataFrame()
+
 total_cnt = len(df_all)
-hot_cnt = int((df_all["category"] == "Hot").sum()) if total_cnt else 0
+hot_cnt = len(df_hot_only)
 phone_hot_cnt = (
-    int(((df_all["category"] == "Hot") & (df_all["phone"].fillna("").str.strip() != "")).sum())
-    if total_cnt
+    int((df_hot_only["phone"].fillna("").str.strip() != "").sum())
+    if hot_cnt
     else 0
 )
 contacted_cnt = (
-    int((df_all["outreach_status"].fillna("new") != "new").sum()) if total_cnt else 0
+    int((df_hot_only["outreach_status"].fillna("new") != "new").sum())
+    if hot_cnt
+    else 0
 )
 
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Total Leads", total_cnt)
-m2.metric("🔥 Hot Leads", hot_cnt)
+m1.metric("Total Scanned", total_cnt)
+m2.metric("🔥 Hot Leads (No/Broken Site)", hot_cnt)
 m3.metric("📞 Hot + Phone", phone_hot_cnt)
 m4.metric("✅ Contacted", contacted_cnt)
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-if df_all.empty:
-    st.info("Ekhono kono lead nei. Left sidebar theke City ar Category diye prothom scan korun.")
+if df_hot_only.empty:
+    st.info("Ekhono kono Hot lead nei (jader website nei ba broken). Left sidebar theke scan korun.")
     st.stop()
 
 # Filters (Hot only)
@@ -421,8 +417,7 @@ status_filter = f2.selectbox("Outreach Status", ["All", "new", "contacted", "rep
 only_phone = f3.checkbox("Only with Phone Number", value=True)
 search_txt = f4.text_input("Search Lead", placeholder="Name, area, or city...")
 
-filtered = df_all.copy()
-filtered = filtered[filtered["category"] == "Hot"]
+filtered = df_hot_only.copy()
 if status_filter != "All":
     filtered = filtered[filtered["outreach_status"].fillna("new") == status_filter]
 if only_phone:
