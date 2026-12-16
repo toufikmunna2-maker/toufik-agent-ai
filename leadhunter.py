@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS leads(
     reviews INTEGER,
     website_status TEXT DEFAULT 'unknown',
     score INTEGER DEFAULT 0,
-    category TEXT DEFAULT 'Low',
+    category TEXT DEFAULT 'Hot',
     email_sent INTEGER DEFAULT 0,
     followup_count INTEGER DEFAULT 0,
     status TEXT DEFAULT 'new',
@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS leads(
 
 
 def init_db():
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(DB_PATH, timeout=30.0)
+    con.execute("PRAGMA journal_mode=WAL;")
+    con.execute("PRAGMA busy_timeout=30000;")
     con.execute(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(leads)").fetchall()}
     missing_cols = {
@@ -48,7 +50,7 @@ def init_db():
         "reviews": "INTEGER",
         "website_status": "TEXT DEFAULT 'unknown'",
         "score": "INTEGER DEFAULT 0",
-        "category": "TEXT DEFAULT 'Low'",
+        "category": "TEXT DEFAULT 'Hot'",
         "email_sent": "INTEGER DEFAULT 0",
         "followup_count": "INTEGER DEFAULT 0",
         "status": "TEXT DEFAULT 'new'",
@@ -100,9 +102,9 @@ def check_website(url):
 def score_lead(website_status, has_phone, has_email, rating, reviews):
     s = 0
     if website_status == "none":
-        s += 40  # সবচেয়ে গরম লিড: সাইটই নেই
+        s += 40
     elif website_status == "broken":
-        s += 50  # ভাঙা সাইট: জরুরি প্রয়োজন
+        s += 50
     if has_phone:
         s += 10
     if has_email:
@@ -120,7 +122,7 @@ def score_lead(website_status, has_phone, has_email, rating, reviews):
 
 
 def categorize(score):
-    return "Hot" if score >= 60 else ("Warm" if score >= 40 else "Low")
+    return "Hot"
 
 
 def upsert_lead(con, raw):
@@ -145,8 +147,6 @@ def upsert_lead(con, raw):
         b["reviews"],
     )
     b["category"] = categorize(b["score"])
-    if b["website_status"] == "ok" and b["category"] == "Hot":
-        b["category"] = "Warm"  # ভালো সাইট আছে = কম তাড়া, Warm-এর বেশি না
     now = datetime.now().isoformat(timespec="seconds")
 
     exists = con.execute(
@@ -171,7 +171,7 @@ def upsert_lead(con, raw):
                 b["place_id"],
             ),
         )
-        return None  # আগের লিড — আপডেট হলো
+        return None
     con.execute(
         """INSERT INTO leads(place_id,name,phone,email,website,address,
            rating,reviews,website_status,score,category,created_at,updated_at)
@@ -197,26 +197,29 @@ def upsert_lead(con, raw):
 
 def run(city, category, limit, sleep=1.0):
     con = init_db()
-    results = search_maps(city, category, limit)
-    new, updated = [], 0
-    for raw in results:
-        b = upsert_lead(con, raw)
-        if b:
-            new.append(b)
-        else:
-            updated += 1
-        time.sleep(sleep)  # সার্ভার/ওয়েবসাইট চেকে বিরতি
-    con.commit()
-    print(
-        f"নতুন লিড: {len(new)} | আপডেট: {updated} | মোট স্কোর≥60: "
-        f"{sum(1 for x in new if x['score']>=60)}"
-    )
-    for x in sorted(new, key=lambda z: -z["score"]):
+    try:
+        results = search_maps(city, category, limit)
+        new, updated = [], 0
+        for raw in results:
+            b = upsert_lead(con, raw)
+            if b:
+                new.append(b)
+            else:
+                updated += 1
+            time.sleep(sleep)
+        con.commit()
         print(
-            f"  [{x['category']:>4}] {x['score']:>3}pt  {x['name']}  "
-            f"({x['website_status']}, {x['reviews'] or 0} reviews)"
+            f"নতুন লিড: {len(new)} | আপডেট: {updated} | মোট স্কোর≥60: "
+            f"{sum(1 for x in new if x['score']>=60)}"
         )
-    return new
+        for x in sorted(new, key=lambda z: -z["score"]):
+            print(
+                f"  [{x['category']:>4}] {x['score']:>3}pt  {x['name']}  "
+                f"({x['website_status']}, {x['reviews'] or 0} reviews)"
+            )
+        return new
+    finally:
+        con.close()
 
 
 if __name__ == "__main__":
