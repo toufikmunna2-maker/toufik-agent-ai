@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS leads(
     reviews INTEGER,
     website_status TEXT DEFAULT 'unknown',
     score INTEGER DEFAULT 0,
-    category TEXT DEFAULT 'Hot',
+    category TEXT DEFAULT 'Low',
     email_sent INTEGER DEFAULT 0,
     followup_count INTEGER DEFAULT 0,
     status TEXT DEFAULT 'new',
@@ -50,7 +50,7 @@ def init_db():
         "reviews": "INTEGER",
         "website_status": "TEXT DEFAULT 'unknown'",
         "score": "INTEGER DEFAULT 0",
-        "category": "TEXT DEFAULT 'Hot'",
+        "category": "TEXT DEFAULT 'Low'",
         "email_sent": "INTEGER DEFAULT 0",
         "followup_count": "INTEGER DEFAULT 0",
         "status": "TEXT DEFAULT 'new'",
@@ -122,7 +122,7 @@ def score_lead(website_status, has_phone, has_email, rating, reviews):
 
 
 def categorize(score):
-    return "Hot"
+    return "Hot" if score >= 50 else ("Warm" if score >= 30 else "Low")
 
 
 def upsert_lead(con, raw):
@@ -147,6 +147,13 @@ def upsert_lead(con, raw):
         b["reviews"],
     )
     b["category"] = categorize(b["score"])
+
+    # যাদের ওয়েবসাইট ভালো আছে তারা Hot হবে না
+    has_website_link = bool((b.get("website") or "").strip())
+    if b["website_status"] == "ok" or (has_website_link and b["website_status"] != "broken"):
+        if b["category"] == "Hot":
+            b["category"] = "Warm"
+
     now = datetime.now().isoformat(timespec="seconds")
 
     exists = con.execute(
@@ -209,8 +216,8 @@ def run(city, category, limit, sleep=1.0):
             time.sleep(sleep)
         con.commit()
         print(
-            f"নতুন লিড: {len(new)} | আপডেট: {updated} | মোট স্কোর≥60: "
-            f"{sum(1 for x in new if x['score']>=60)}"
+            f"নতুন লিড: {len(new)} | আপডেট: {updated} | মোট Hot লিড: "
+            f"{sum(1 for x in new if x['category']=='Hot')}"
         )
         for x in sorted(new, key=lambda z: -z["score"]):
             print(
