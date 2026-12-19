@@ -534,4 +534,12 @@ if options_map:
             "WhatsApp / Pitch Message",
             value=sample_msg,
             height=240,
-            key=f"msg_box_{lea
+            key=f"msg_box_{lead_id}_{effective_lang}",
+        )
+
+        wa_num = format_wa_number(cur_row.get("phone") or "")
+        if wa_num:
+            wa_url = f"https://wa.me/{wa_num}?text={urllib.parse.quote(edited_msg)}"
+            st.markdown(f'<a href="{wa_url}" target="_blank" class="wa-btn">💬 Send on WhatsApp</a>', unsafe_allow_html=True)
+        else:
+            st.caption("Ei lead-er phone number nei.")
