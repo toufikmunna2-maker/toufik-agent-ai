@@ -378,7 +378,6 @@ with st.sidebar:
 all_rows = con.execute("SELECT * FROM leads ORDER BY score DESC, reviews DESC, id DESC").fetchall()
 df_all = pd.DataFrame([dict(r) for r in all_rows]) if all_rows else pd.DataFrame()
 
-# যাদের ওয়েবসাইট নেই বা broken কেবল তারাই Hot
 if not df_all.empty:
     is_no_good_site = df_all["website_status"].fillna("none").isin(["none", "broken"])
     df_hot_only = df_all[(df_all["category"] == "Hot") & is_no_good_site].copy()
@@ -451,30 +450,67 @@ st.divider()
 
 # Outreach & CRM Panel
 st.subheader("🎯 Quick Outreach & CRM Update")
+
+hide_done_pitch = st.checkbox(
+    "Hide contacted/replied/closed from Pitch list",
+    value=True,
+    key="hide_done_pitch",
+)
+
+pitch_pool = filtered.copy()
+if hide_done_pitch:
+    pitch_pool = pitch_pool[pitch_pool["outreach_status"].fillna("new") == "new"]
+
 options_map = {
     f"#{r['id']} | [{r['score']}pt {r['category']}] {r['name']} ({r['phone'] or 'No Phone'})": r["id"]
-    for _, r in filtered.iterrows()
+    for _, r in pitch_pool.iterrows()
 }
 
 if options_map:
-    selected_label = st.selectbox("Select a Business to Pitch", list(options_map.keys()))
+    labels = list(options_map.keys())
+    ids = list(options_map.values())
+
+    saved_lead_id = st.session_state.get("selected_lead_id")
+    default_index = ids.index(saved_lead_id) if saved_lead_id in ids else 0
+
+    selected_label = st.selectbox(
+        "Select a Business to Pitch",
+        labels,
+        index=default_index,
+        key="business_picker",
+    )
     lead_id = options_map[selected_label]
+    st.session_state["selected_lead_id"] = lead_id
+
     cur_row = dict(con.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone())
 
     c_left, c_right = st.columns(2)
     with c_left:
+        statuses = ["new", "contacted", "replied", "closed"]
+        cur_status = cur_row.get("outreach_status") or "new"
         new_status = st.selectbox(
             "Pipeline Status",
-            ["new", "contacted", "replied", "closed"],
-            index=["new", "contacted", "replied", "closed"].index(cur_row.get("outreach_status") or "new"),
+            statuses,
+            index=statuses.index(cur_status) if cur_status in statuses else 0,
+            key=f"status_{lead_id}",
         )
-        new_notes = st.text_area("Client Notes", value=cur_row.get("notes") or "", height=110)
+        new_notes = st.text_area(
+            "Client Notes",
+            value=cur_row.get("notes") or "",
+            height=110,
+            key=f"notes_{lead_id}",
+        )
         if st.button("💾 Save Progress", use_container_width=True):
             con.execute(
                 "UPDATE leads SET outreach_status = ?, notes = ? WHERE id = ?",
                 (new_status, new_notes, lead_id),
             )
             con.commit()
+            if new_status != "new" and st.session_state.get("hide_done_pitch", True):
+                st.session_state.pop("selected_lead_id", None)
+                st.session_state.pop("business_picker", None)
+            else:
+                st.session_state["selected_lead_id"] = lead_id
             st.success("Status & notes saved!")
             st.rerun()
 
@@ -498,12 +534,4 @@ if options_map:
             "WhatsApp / Pitch Message",
             value=sample_msg,
             height=240,
-            key=f"msg_box_{lead_id}_{effective_lang}",
-        )
-
-        wa_num = format_wa_number(cur_row.get("phone") or "")
-        if wa_num:
-            wa_url = f"https://wa.me/{wa_num}?text={urllib.parse.quote(edited_msg)}"
-            st.markdown(f'<a href="{wa_url}" target="_blank" class="wa-btn">💬 Send on WhatsApp</a>', unsafe_allow_html=True)
-        else:
-            st.caption("Ei lead-er phone number nei.")
+            key=f"msg_box_{lea
